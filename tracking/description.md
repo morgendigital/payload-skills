@@ -2,6 +2,124 @@
 
 Diese Datei beschreibt, wie in diesem Projekt `GTM`, allgemeines Tracking und der Cookie-Banner aktuell umgesetzt sind.
 
+## Hausstandard: Google und SalesViewer erst nach Zustimmung
+
+**Ohne Klick im Banner geht keine Anfrage an Google, Meta oder SalesViewer raus.** Das passiert
+nicht von selbst, nur weil die Skripte beim `ConsentManagerProvider` registriert sind.
+
+### Falle: die Google-Helper laden trotzdem sofort
+
+Gefunden im November 2026 an einer Live-Seite (Next.js 16.4, `@c15t/nextjs` 1.8.6,
+`@c15t/scripts` 1.0.1), in 28 Lighthouse-Läufen ohne Banner-Klick:
+
+- `gtm.js` (~124 KB) und `gtag/js` (~185 KB) wurden geladen.
+- GA4 bekam `page_view` mit `gcs=G100` (Zustimmung verweigert), samt IP-Adresse.
+- Ein direkt im Layout eingebundenes SalesViewer-Skript lief ganz am Banner vorbei.
+
+Ursache: `googleTagManager()` und `gtag()` setzen **`alwaysLoad: true`** (Google Consent Mode,
+Variante „Advanced“). `category` entscheidet dann nicht mehr, **ob** geladen wird. In 1.x hilft
+auch `script: { alwaysLoad: false }` nicht, der Helper überschreibt das wieder.
+
+### Lösung (c15t 1.x, getestet)
+
+Das Ergebnis des Helpers überschreiben, also **nach** dem Aufruf:
+
+```ts
+type TrackingScript = ReturnType<typeof gtag>
+
+function onlyAfterConsent(script: TrackingScript, category = script.category): TrackingScript {
+  return {
+    ...script,
+    category,
+    alwaysLoad: false,
+    onDelete: (info) => {
+      script.onDelete?.(info)
+      // Widerruf: bereits ausgeführter Code hört erst mit einer frischen Seite auf.
+      // Verzögert, damit c15t die neue Auswahl vorher speichert.
+      setTimeout(() => window.location.reload(), 0)
+    },
+  }
+}
+
+/** Embed-Snippet des Anbieters, unverändert bis auf die ID. */
+function salesViewer(id: string): TrackingScript {
+  return {
+    id: 'salesviewer',
+    category: 'marketing',
+    textContent: `(function(w,d,s,l,i){
+  var g=w[l] ? '&s='+w[l]:'', f=d.getElementsByTagName(s)[0], j=d.createElement(s);
+  j.async=true,j.src='https://svrdntfctn.com/stm.js?id='+i+g;
+  j.referrerPolicy='no-referrer-when-downgrade';
+  f.parentNode.insertBefore(j,f);
+})(window,document,'script','name',${JSON.stringify(id)});`,
+  }
+}
+
+function buildScripts({ gtmId, ga4Id, metaPixelId, salesViewerId }: TrackingIds) {
+  const scripts: TrackingScript[] = []
+  if (gtmId)
+    scripts.push(
+      onlyAfterConsent(googleTagManager({ id: gtmId }), { or: ['measurement', 'marketing'] }),
+    )
+  if (ga4Id) scripts.push(onlyAfterConsent(gtag({ id: ga4Id, category: 'measurement' })))
+  if (metaPixelId) scripts.push(onlyAfterConsent(metaPixel({ pixelId: metaPixelId })))
+  if (salesViewerId) scripts.push(onlyAfterConsent(salesViewer(salesViewerId)))
+  return scripts.length ? { scripts } : {}
+}
+```
+
+Das `<Script id="salesviewer-script">` im Layout dabei **entfernen**, sonst lädt es weiter ohne
+Zustimmung.
+
+| Dienst | Kategorie |
+| --- | --- |
+| GTM | `{ or: ['measurement', 'marketing'] }` (nur Analytics im Container: `'measurement'`) |
+| GA4 direkt | `measurement` |
+| Meta Pixel, Google Ads, SalesViewer | `marketing` |
+
+⚠️ `category` beim GTM **muss** gesetzt werden: der Helper liefert `necessary`, und das ist immer
+erlaubt.
+
+### Neuere Versionen (nur im Paketcode nachgelesen, nicht getestet)
+
+- **2.x** (`@c15t/scripts` 2.3.0): ebenfalls `alwaysLoad: true`, derselbe Wrapper passt.
+- **3.x** (`@c15t/integrations` 3.3.0): es gibt eine offizielle Option, kein Wrapper nötig.
+  Standard bleibt `'always'`.
+
+  ```ts
+  googleTagManager({ id: gtmId, loadMode: 'after-consent' }) // Kategorie: measurement oder marketing
+  gtag({ id: ga4Id, category: 'measurement', loadMode: 'after-consent' })
+  ```
+
+- Ab 2.x lädt c15t beim Widerruf selbst neu (`reloadOnConsentRevoked`, Standard `true`). Das
+  `onDelete` mit `reload()` aus dem Wrapper dann weglassen. In 1.8.6 fehlt das, dort braucht es ihn.
+
+### Folgen, die man dem Kunden sagen muss
+
+- Von Besuchern ohne Zustimmung kommen keine cookielosen Pings mehr, Google kann deren
+  Conversions nicht mehr modellieren. Die Zahlen in GA4/Ads sinken.
+- Tags im GTM-Container, die nicht von Google sind (Custom HTML), richten sich nicht nach dem
+  Consent Mode. Mit der `or`-Bedingung braucht jedes davon eine eigene Consent-Prüfung im
+  Container.
+- Der Banner-Text darf nicht „Durch die Nutzung unserer Website erklären Sie sich einverstanden“
+  sagen. Das passt nicht zu Opt-in.
+- Eingebettete Dienste mit eigenem Tracking (YouTube, Newsroom-Widgets) laufen an `scripts`
+  vorbei und müssen separat geprüft werden.
+
+### Abnahme
+
+Im Production-Build, Netzwerk-Tab mit Filter auf `google|svrdntfctn|facebook`, Tracker-Anfragen
+im automatisierten Test lokal beantworten, damit keine Testdaten rausgehen:
+
+| Fall | Erwartung |
+| --- | --- |
+| Keine Auswahl, mehrere Seiten | keine Anfrage, `window.gtag` ist `undefined` |
+| Alle ablehnen, auch nach Neuladen | keine Anfrage |
+| Alle akzeptieren | GTM, gtag, Pixel, SalesViewer laden ohne Neuladen; beim nächsten Besuch sofort |
+| Nur `measurement` | GTM und gtag, kein Pixel, kein SalesViewer, `ad_storage: denied` |
+| Nur `marketing` | GTM, Pixel, SalesViewer, kein direktes gtag, `analytics_storage: denied` |
+| Widerruf | genau ein Neuladen, danach keine Anfrage |
+
 ## Zuerst: die Komponentennamen haben sich geändert (c15t v2)
 
 Diese Datei beschreibt einen Stand mit `CookieBanner` und
@@ -158,7 +276,8 @@ Wichtig:
 
 - Die Skripte werden nicht manuell im Layout eingebunden.
 - Sie werden dem `ConsentManagerProvider` über `options.scripts` übergeben.
-- Dadurch ist die Script-Verwaltung an den Consent-Manager gekoppelt.
+- Dadurch ist die Script-Verwaltung an den Consent-Manager gekoppelt. Für die Google-Helper reicht
+  das **nicht**, siehe „Hausstandard: Google und SalesViewer erst nach Zustimmung“.
 
 ## Falle: IDs kommen im Live-Build nicht an
 
@@ -230,9 +349,12 @@ registriert man GA4, einen Google-Tag und Google Ads nebeneinander, überschreib
 gegenseitig. Jedem Aufruf eine eigene ID über `script.id` geben:
 
 ```ts
-if (ga4Id) scripts.push(gtag({ id: ga4Id, category: 'measurement', script: { id: 'gtag-ga4' } }))
-if (googleTagId) scripts.push(gtag({ id: googleTagId, category: 'marketing', script: { id: 'gtag-google-tag' } }))
-if (googleAdsId) scripts.push(gtag({ id: googleAdsId, category: 'marketing', script: { id: 'gtag-google-ads' } }))
+const add = (id: string, category: 'measurement' | 'marketing', scriptId: string) =>
+  scripts.push(onlyAfterConsent(gtag({ id, category, script: { id: scriptId } })))
+
+if (ga4Id) add(ga4Id, 'measurement', 'gtag-ga4')
+if (googleTagId) add(googleTagId, 'marketing', 'gtag-google-tag')
+if (googleAdsId) add(googleAdsId, 'marketing', 'gtag-google-ads')
 ```
 
 Kategorien: GA4 → `measurement`, `GT-…`/`AW-…` (Ads, Conversions) → `marketing`.
@@ -240,6 +362,10 @@ Kategorien: GA4 → `measurement`, `GT-…`/`AW-…` (Ads, Conversions) → `mar
 Vorher mit dem Kunden bzw. der Agentur klären, ob diese Tags schon **im GTM-Container** angelegt
 sind. Wenn ja, nur `NEXT_PUBLIC_GTM_ID` setzen — sonst wird doppelt gemessen. Die direkte
 gtag-Einbindung ist für den Fall, dass die IDs ohne GTM-Pflege geliefert werden.
+
+Erkennbar im Netzwerk-Tab: zwei `g/collect`-Anfragen mit `en=page_view` und derselben `tid` pro
+Seitenaufruf. So gesehen in 22 von 28 Läufen auf einer Seite mit GTM **und** direktem GA4 (der
+Container selbst wurde nicht eingesehen).
 
 ## Wie das allgemeine Event-Tracking funktioniert
 
@@ -392,19 +518,12 @@ Teilweise werden dabei zusätzliche Daten mitgegeben, zum Beispiel:
 
 Die Komponente selbst ruft am Ende immer nur die zentrale Funktion `pushTrackingEvent(...)` auf. Dadurch bleibt die Tracking-Logik von der UI getrennt.
 
-## Aktuelle Besonderheit: SalesViewer
+## SalesViewer
 
-Im Layout `src/app/(frontend)/[locale]/layout.tsx` ist zusätzlich ein `next/script` für SalesViewer eingebunden.
-
-Aktuell wird dieses Script direkt mit `afterInteractive` geladen.
-
-Wichtig dabei:
-
-- Es ist momentan nicht an die zentrale Consent-Logik aus `pushTrackingEvent(...)` gekoppelt.
-- Im File gibt es eine auskommentierte Variante, die SalesViewer erst nach Marketing-Consent laden würde.
-- Der aktive Stand ist also: SalesViewer lädt derzeit unabhängig von der beschriebenen Event-Tracking-Pipeline.
-
-Falls man hier dieselbe Consent-Strategie wie bei GTM, GA4 und Meta Pixel möchte, sollte SalesViewer ebenfalls an `c15t` gekoppelt werden.
+SalesViewer wird wie die anderen Dienste über `options.scripts` registriert, Kategorie
+`marketing`. Code und Begründung stehen oben unter „Hausstandard: Google und SalesViewer erst nach
+Zustimmung“. In älteren Projekten steht oft noch ein `next/script` im Layout, das unabhängig vom
+Consent lädt. Das beim nächsten Anfassen umstellen.
 
 ## Architektur-Vorteile der aktuellen Lösung
 
@@ -419,7 +538,8 @@ Falls man hier dieselbe Consent-Strategie wie bei GTM, GA4 und Meta Pixel möcht
 So ist das Setup aktuell gedacht:
 
 1. `c15t` zeigt Banner und Consent-Dialog an.
-2. GTM, GA4 und Meta Pixel werden über den Consent-Manager registriert.
+2. GTM, GA4, Meta Pixel und SalesViewer werden über den Consent-Manager registriert und laden
+   **erst nach Zustimmung** (`onlyAfterConsent`).
 3. Eigene Events laufen immer über `pushTrackingEvent(...)`.
 4. Ohne Marketing-Consent wird nichts an `dataLayer`, `gtag` oder `fbq` gesendet.
 5. Der Footer-Button öffnet den Consent-Dialog erneut, damit Nutzer ihre Auswahl ändern können.
