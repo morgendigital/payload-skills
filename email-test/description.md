@@ -323,6 +323,25 @@ weiter auslösen. Direkt danach ein zweites Mal absenden → **keine** zweite Ma
   die Mail nicht rekonstruierbar — Einsendungen nie löschen, solange ein offener Mail-Fehler
   dazu existiert.
 
+### Backup-Absender: ein CMS-Eintrag darf keine Mails stilllegen
+
+Der Absender im Formular ist redaktionell änderbar — also kann ihn jemand beim Kunden überschreiben.
+Deshalb liegt **immer** eine eigene, verifizierte Adresse als Backup im Code
+(`FALLBACK_FROM_ADDRESS`, Env `EMAIL_FALLBACK_FROM`, Standard eine `@northlight.at`-Adresse) und der
+Adapter weicht automatisch darauf aus — Wrapper `withSenderFallback` zwischen Adapter und
+`withFailureLog` (Referenz: `src/email/withSenderFallback.ts`, `senderDomains.ts` in slow-living):
+
+1. **Vorab:** Absenderdomain nicht in `resendSenderDomains()` (northlight.at + `EMAIL_VERIFIED_DOMAINS`)
+   → Mail geht sofort vom Backup-Absender raus, Warnung im Log.
+2. **Nachträglich:** Resend antwortet `403 … not authorized to send emails from` (Domain eingetragen,
+   aber nicht wirklich verifiziert) → genau ein zweiter Versuch vom Backup-Absender.
+3. Mit Kunden-SMTP (`SMTP_HOST`) greift nichts davon, dort gilt der Kundenserver.
+
+Die Antwortadresse (`replyTo`) bleibt unberührt. `checkForm` meldet einen abweichenden Absender nur
+als **Warnung**, weil die Mail ja trotzdem rausgeht — in `pnpm check:forms` bleibt sie sichtbar.
+Der Wrapper steht *innerhalb* von `withFailureLog`: ein abgefangener 403 landet nicht als Fehler in
+„Mail-Fehler", sondern nur im Log — deshalb die Warnung im Log und im Check nicht überlesen.
+
 ### Prüfung: der Absender gehört zum Abnahmetest
 
 Vor Go-Live und nach jeder Änderung an Key, Env oder Formular:
@@ -336,8 +355,7 @@ pnpm check:forms --send
 # 3. Danach „Mail-Fehler" im Admin: muss leer sein
 ```
 
-`checkForm` sollte bei gesetztem `RESEND_API_KEY` und fehlendem `SMTP_HOST` einen **Fehler**
-liefern, wenn `emailFrom` eines Formulars nicht auf `@northlight.at` endet (und der Fallback
+`checkForm` soll bei gesetztem `RESEND_API_KEY` und fehlendem `SMTP_HOST` warnen, wenn `emailFrom` eines Formulars nicht auf `@northlight.at` endet (und der Fallback
 `EMAIL_FROM_ADDRESS` ebenfalls nicht). Kundendomains, die im Resend-Konto verifiziert sind, trägt man kommagetrennt in
 `EMAIL_VERIFIED_DOMAINS` ein (Referenz: `src/forms/checkForm.ts` in slow-living).
 Mit Kunden-SMTP (`SMTP_HOST`) entfällt die Regel — dort
@@ -362,6 +380,8 @@ beweist nichts, weil der Form Builder Versandfehler selbst abfängt.
 - [ ] Nach jedem Providerwechsel: Verify, Testversand und Alarm erneut durchlaufen — und
       geprüft, dass kein Gate auf `SMTP_HOST` den neuen Weg aussperrt (siehe
       [form-submissions-email](../form-submissions-email/description.md#falle-nie-auf-smtp_host-gaten)).
+- [ ] Backup-Absender im Adapter (`withSenderFallback`): ein nicht freigegebener Absender im CMS
+      lässt die Mail vom `@northlight.at`-Backup raus, statt sie stillzulegen.
 - [ ] Solange der Agentur-Resend-Key im Projekt steckt: `EMAIL_FROM_ADDRESS` **und** `emailFrom`
       jedes Formulars sind `@northlight.at`-Adressen; `pnpm check:forms --send` lief durch und
       „Mail-Fehler" ist leer (Befund slow-living, Dezember 2026).
