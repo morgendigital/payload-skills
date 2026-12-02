@@ -12,7 +12,7 @@ Meta-/Sitemap-Basics stehen, und die AI-Crawler kommen überhaupt durch.
 Reihenfolge: **Todo 1** Health-Endpoint → **Todo 2** SMTP-Kurzcheck → **Todo 3** Cookie-Banner
 funktional → **Todo 4** Impressum, Datenschutz & Formular-Einwilligung → **Todo 5**
 Barrierefreiheit-Tastaturrundgang → **Todo 6** SEO → **Todo 7** Secrets & Logs → **Todo 8**
-Rundgang.
+Geplantes Veröffentlichen → **Todo 9** Rundgang.
 
 ---
 
@@ -283,7 +283,7 @@ Volle Anleitung in
 [form-submissions-email Todo 2](../form-submissions-email/description.md#todo-2-sichere-datei-collection--niemals-media).
 Ein Bewerbungs-Upload unter derselben öffentlich lesbaren URL wie ein Bild aus der Bildergalerie
 ist der teuerste Fund, den dieser Check machen kann — deshalb hier nochmal explizit, nicht nur
-über den `security-check`-Verweis im Rundgang (Todo 8):
+über den `security-check`-Verweis im Rundgang (Todo 9):
 
 - [ ] Uploads liegen in einer **eigenen Collection**, nicht in `media` — `media` hängt am
       CDN/imgproxy und ist für jeden mit der URL lesbar.
@@ -545,7 +545,49 @@ wirklich nichts durchgerutscht ist:
 
 ---
 
-## Todo 8: Rundgang
+## Todo 8: Geplantes Veröffentlichen — läuft die Queue wirklich?
+
+Jede Collection mit `versions.drafts.schedulePublish: true` zeigt im Admin „Veröffentlichung
+planen". Das legt nur einen Job in `payload-jobs` an. Ob jemand ihn zum Termin ausführt, prüft
+Payload nicht: Ohne Runner bleibt der Beitrag Entwurf, ohne Fehler, ohne Log, und der Termin
+verstreicht. Bei DAWI ging so am 01.12.2026 um 12:00 ein Beitrag nicht online — und die Termine
+davor waren ebenfalls nie gelaufen: der vom 01.09. blieb Entwurf, der vom 01.11. wurde am Tag
+darauf von Hand veröffentlicht. Hintergrund, Runner-Varianten und Betrieb in
+[jobs-queue](../jobs-queue/description.md); hier geht es um die **Abnahme gegen die Produktion**.
+
+Nur nötig, wenn im Projekt `schedulePublish` aktiv ist (`grep -rn "schedulePublish" src/`).
+
+- [ ] **Runner festgelegt und im Repo bzw. in Dokploy nachweisbar:** Dokploy Schedule Job
+      ([jobs-queue §2](../jobs-queue/description.md)) oder Runner im App-Prozess
+      ([jobs-queue §2a](../jobs-queue/description.md)). „Das macht Payload schon" gibt es nicht.
+- [ ] **Ein echter Termin auf der Produktions-URL:** einen vollständigen Testbeitrag (alle
+      Pflichtfelder gefüllt, Titel mit „[TEST]", nirgends verlinkt) anlegen, im Admin unter
+      *Veröffentlichen → Veröffentlichung planen* auf **in 3–5 Minuten** setzen und abwarten.
+      Erwartet nach Termin plus Takt des Runners: Status `published`, die Detailseite liefert
+      `200`, der Beitrag steht **ohne weiteres Zutun** in der Übersichtsseite (das beweist, dass
+      `revalidatePath` im Job-Lauf gegriffen hat) und der Job ist aus `payload-jobs` verschwunden.
+      Danach den Testbeitrag löschen.
+- [ ] **Queue enthält keine Altlasten:** keine überfälligen Jobs ohne Versuch, keine mit
+      `hasError`. Beides heißt, dass der Runner fehlt oder ein Termin still gescheitert ist:
+      ```js
+      // mongosh
+      db.getCollection('payload-jobs').find(
+        { completedAt: null, $or: [{ waitUntil: { $lt: new Date() } }, { hasError: true }] },
+        { taskSlug: 1, waitUntil: 1, totalTried: 1, hasError: 1 },
+      )
+      ```
+      ```sql
+      -- Postgres
+      select task_slug, wait_until, total_tried, has_error from payload_jobs
+      where completed_at is null and (wait_until < now() or has_error);
+      ```
+- [ ] **Redaktion ist informiert:** Ein Termin gilt nur für **vollständige** Entwürfe — ist beim
+      Termin ein Pflichtfeld leer, scheitert der Job einmal und lautlos, das Dokument bleibt
+      Entwurf. Und: Online geht es erst mit dem nächsten Takt des Runners, nicht auf die Sekunde.
+
+---
+
+## Todo 9: Rundgang
 
 - [ ] `curl -I https://domain.at` — HTTPS aktiv, Security-Header vorhanden (siehe
       [security-check](../security-check/description.md)).
@@ -602,4 +644,7 @@ wirklich nichts durchgerutscht ist:
 - [ ] Admin ist übergabefertig: keine Template-Reste, Seed-Route entfernt (404), eigenes
       Favicon und Titel-Suffix, eigener Login-Text statt des Template-Hinweises,
       Demo-Inhalte und Demo-Benutzer gelöscht.
-- [ ] Rundgang aus Todo 8 abgehakt.
+- [ ] Geplantes Veröffentlichen aus Todo 8 mit einem echten Termin auf der Produktions-URL
+      durchgespielt: Dokument kommt von selbst online, Listen aktualisieren sich, `payload-jobs`
+      enthält keine überfälligen oder fehlgeschlagenen Einträge.
+- [ ] Rundgang aus Todo 9 abgehakt.

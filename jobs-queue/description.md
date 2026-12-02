@@ -10,7 +10,7 @@ Betroffen sind mehr Features, als man denkt:
 | Was | Braucht die Queue | Skill |
 | --- | --- | --- |
 | Löschfrist für Formular-Einsendungen | ja | [form-submissions-email](../form-submissions-email/description.md) |
-| Geplantes Veröffentlichen („Montag 8:00 live") | ja | — |
+| Geplantes Veröffentlichen („Montag 8:00 live") | ja | [go-live-check Todo 8](../go-live-check/description.md#todo-8-geplantes-veröffentlichen--läuft-die-queue-wirklich) |
 | CSV-Export über `@payloadcms/plugin-import-export` | ja (Export **und** Import laufen als Job) | — |
 | Wiederkehrende Alarm-/Health-Mails | ja | [email-test](../email-test/description.md) |
 | Sitemap-/Cache-Warmup nach Deploy | optional | [static-rendering](../static-rendering/description.md) |
@@ -96,6 +96,86 @@ export default buildConfig({
   },
 })
 ```
+
+## 2a. Variante ohne Klick in Dokploy: Runner im App-Prozess (`instrumentation.ts`)
+
+Der Dokploy Schedule Job hat einen Nachteil, der mit Technik nichts zu tun hat: Er steht **nicht
+im Repo**. Wer ihn beim Go-Live nicht anlegt, merkt es erst, wenn der erste terminierte Beitrag
+nicht erscheint. Bei DAWI (01.12.2026) lief nach dem Launch nichts, was die Queue abarbeitete —
+drei `schedulePublish`-Jobs (01.09., 01.11., 01.12.) hatten `totalTried: 0`, der Beitrag zum
+01.12. um 12:00 ging nicht online und wurde von Hand veröffentlicht. Ob in Dokploy ein Schedule
+angelegt war, ließ sich nicht einsehen; die Jobs wurden jedenfalls nie angefasst. Das
+Website-Template hilft hier nicht: sein `jobs.access.run` ist auf einen Vercel-Cron mit
+`CRON_SECRET` zugeschnitten, einen Runner bringt es nicht mit.
+
+Wer den Takt im Code festhalten will, startet ihn beim Serverstart und lässt ihn den
+**HTTP-Endpoint** ansprechen — bewusst nicht `jobs.autoRun`, damit die Hooks in einem Next-Request
+laufen und `revalidatePath`/`revalidateTag` funktionieren (Begründung in Abschnitt 2):
+
+```ts
+// src/instrumentation.ts
+export async function register() {
+  // Nur Produktion: ein lokaler `next dev` mit Prod-Datenbank darf nichts veröffentlichen.
+  if (process.env.NEXT_RUNTIME === 'nodejs' && process.env.NODE_ENV === 'production') {
+    const { startJobRunner } = await import('./utilities/startJobRunner')
+    startJobRunner()
+  }
+}
+```
+
+```ts
+// src/utilities/startJobRunner.ts
+const INTERVAL_MS = 60_000
+const TIMEOUT_MS = 5 * 60_000
+
+export function startJobRunner() {
+  const secret = process.env.CRON_SECRET // bzw. JOBS_RUN_SECRET — der Name aus jobs.access.run
+  if (!secret) {
+    console.warn('[jobs] CRON_SECRET is not set, scheduled publishing is disabled')
+    return
+  }
+
+  let running = false
+  const run = async () => {
+    if (running) return // ein langer Lauf blockiert den nächsten Takt nicht doppelt
+    running = true
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${process.env.PORT || 3000}/api/payload-jobs/run`,
+        { headers: { authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(TIMEOUT_MS) },
+      )
+      if (!response.ok) console.error(`[jobs] run failed with status ${response.status}`)
+    } catch (error) {
+      console.error('[jobs] run failed', error)
+    } finally {
+      running = false
+    }
+  }
+
+  // unref: der Timer allein hält den Prozess beim Beenden nicht am Leben.
+  setInterval(run, INTERVAL_MS).unref()
+}
+```
+
+→ **Kaltstart ist gelöst, Skalierung nicht.** Der erste Takt kommt 60 Sekunden nach dem Start und
+ist selbst der Request, der Payload initialisiert — die Queue läuft also auch auf einer Seite,
+die nachts niemand aufruft (Problem 2 von `autoRun`). Problem 1 bleibt: Jede Instanz hat ihren
+eigenen Takt. Payload sperrt Jobs, aber bei mehr als einer Replica gelten die Task-Regeln aus
+Abschnitt 4 (idempotent) erst recht. `schedulePublish` ist idempotent.
+
+→ **`CRON_SECRET` muss in der Dokploy-Env stehen**, sonst startet der Runner mit einer Warnung im
+Log und tut nichts. `jobs.access.run` muss ein fehlendes Secret ablehnen (Abschnitt 3, „Bearer
+undefined").
+
+→ **Nur `NODE_ENV=production`.** Ein lokales `next start` gegen die Produktions-Datenbank würde
+fällige Termine ausführen — ohne dass die Live-Seite ihren Cache erneuert.
+
+→ **So getestet:** `next build` + `next start` gegen eine Wegwerf-Mongo (`docker run mongo`),
+Entwurf mit allen Pflichtfeldern anlegen, per `mongosh` einen Job einfügen
+(`{ taskSlug: 'schedulePublish', queue: 'default', waitUntil: <jetzt + 20 s>, totalTried: 0,
+hasError: false, processing: false, input: { type: 'publish', doc: { relationTo: 'posts', value:
+'<id>' }, user: { relationTo: 'users', value: '<id>' } } }`). Nach etwa einer Minute: Dokument
+`published`, `/news/<slug>` von 404 auf 200, im Listing sichtbar, Job aus der Collection gelöscht.
 
 ## 3. Wenn es doch der HTTP-Endpoint sein muss
 
@@ -224,7 +304,24 @@ psql "$DATABASE_URI" -c "select count(*) filter (where has_error), count(*) \
 → **Beim Einschalten des Runners zuerst die Queue ansehen.** Ohne Runner sammeln sich Jobs
 monatelang an — bei SAAC zwei `schedulePublish`-Aufträge vom 19.06.2026, die zwei inzwischen
 wieder gepflegte News depubliziert hätten. Der erste Lauf führt alles Überfällige sofort aus.
-Offene Jobs (`completedAt: null`) vorher mit dem Kunden durchgehen und Veraltetes löschen.
+Offene Jobs (`completedAt: null`) vorher mit dem Kunden durchgehen und Veraltetes löschen. Bei DAWI
+lagen fünf Aufträge in der Queue: drei Termine (September, November, Dezember) und zwei leere
+Aufträge ohne Dokument. Zwei der Termine betrafen längst von Hand veröffentlichte Beiträge, einer
+einen Beitrag, der bewusst Entwurf bleiben sollte. Sie wurden vor dem Einschalten des Runners als
+JSON gesichert und gelöscht.
+
+→ **Ein fehlgeschlagenes `schedulePublish` bleibt still liegen.** Der Task hat keine
+Wiederholungen: Ist beim Termin ein Pflichtfeld leer („The following field is invalid: Content >
+Content"), versucht Payload es einmal, loggt „max retries reached" und setzt `hasError: true`.
+Das Dokument bleibt Entwurf, der Job bleibt in der Collection, der Redakteur sieht nichts. Termine
+deshalb nur auf **vollständige** Entwürfe setzen und die `hasError`-Einträge in die Überwachung
+oben aufnehmen.
+
+→ **Jobs aus älteren Payload-Versionen laufen nicht mehr.** In Payload 3.92 (Code geprüft) wirft
+`schedulePublish`, wenn `input.user` ein nacktes String ist statt `{ relationTo, value }` — „queued
+before Payload preserved the scheduling user's auth collection". Der Job schlägt sicher fehl, statt
+unter fremder Identität zu laufen. Bei DAWI hatte der Auftrag vom 01.09.2026 noch dieses Altformat.
+Solche Termine im Admin neu setzen.
 
 → **Nach jedem Deploy einmal prüfen.** Ein umbenannter Task-Slug lässt alte, noch wartende Jobs
 ins Leere laufen: Der Job liegt in der Queue, der Handler existiert nicht mehr. Beim Umbenennen
@@ -247,3 +344,7 @@ eines Tasks entweder die Queue vorher leeren oder den alten Slug als No-op stehe
 8. `payload-jobs` im Admin sichtbar, Warteschlangen-Alarm per Resend an die Agentur, gedrosselt
 9. Nach jedem Deploy: hängen Jobs? Task-Slugs unverändert?
 10. Löschfristen aus der Datenschutzerklärung gegen die tatsächlich laufenden Jobs halten
+11. Wer keinen Dokploy Schedule anlegen will: Runner per `instrumentation.ts` (Abschnitt 2a) —
+    steht im Repo und kann beim Go-Live nicht vergessen werden
+12. Vor dem Go-Live **einen echten Termin durchspielen** — [go-live-check Todo
+    8](../go-live-check/description.md#todo-8-geplantes-veröffentlichen--läuft-die-queue-wirklich)
