@@ -206,7 +206,9 @@ Vollständige Anleitung inklusive Laufzeit-Alarm in
 
 - [ ] `pnpm test:smtp --send=office@northlight.at` — `Authentication-Results` mit `spf=pass`,
       `dkim=pass`.
-- [ ] Live-Formular auf der Produktions-URL einmal echt abgeschickt, mit Anhang.
+- [ ] Live-Formular auf der Produktions-URL einmal echt abgeschickt, mit Anhang — und danach
+      „Mail-Fehler" im Admin leer. Mit unserem Resend-Key sind `EMAIL_FROM_ADDRESS` und
+      `emailFrom` jedes Formulars `@northlight.at`-Adressen (sonst 403, alle Mails fallen aus).
 - [ ] `ALERT_RESEND_API_KEY` / `ALERT_RESEND_FROM_EMAIL` in Dokploy gesetzt (eigener
       Agentur-Account, **nicht** der Kunden-Key) und der Alarm einmal provoziert.
 - [ ] Kein Gate im Code, das auf `SMTP_HOST` prüft — sonst bleibt Resend als Fallback beim

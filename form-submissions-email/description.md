@@ -118,6 +118,11 @@ Diagnoseausgaben treffen.
 - **From ist nie die Adresse des Absenders des Formulars.** Wer `from: bewerber@gmx.at` setzt,
   fliegt bei DMARC raus. Absender ist die Projektdomain, die Bewerberadresse kommt in
   **`replyTo`** — dann funktioniert „Antworten" im Postfach des Kunden trotzdem.
+- **Mit unserem Resend-Key (Agentur-Konto) kommt jede Mail von einer `@northlight.at`-Adresse** —
+  `EMAIL_FROM_ADDRESS` und `emailFrom` in jedem Formular (der Formular-Eintrag schlägt die Env).
+  Eine Kundendomain als Absender ist nur erlaubt, wenn sie im selben Resend-Konto verifiziert
+  ist; sonst `403 … not authorized to send emails from <domain>` und **jede** Mail fällt still
+  aus. Prüfen und testen: [email-test](../email-test/description.md#befunde-aus-slow-living-dezember-2026).
 - **Resend:** Domain im Resend-Dashboard verifizieren (SPF + DKIM als DNS-Records), sonst
   landet alles im Spam. Ohne verifizierte Domain geht nur die Resend-Testadresse — die ist
   kein Go-Live-Zustand.

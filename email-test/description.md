@@ -294,6 +294,55 @@ weiter auslösen. Direkt danach ein zweites Mal absenden → **keine** zweite Ma
   wieder loeschen, sonst schweigt die Drossel 6 Stunden, ohne dass je eine Mail
   rausging.
 
+## Befunde aus slow-living (Dezember 2026)
+
+- **Resend lehnt Absender fremder Domains mit `403` ab, und das Formular merkt nichts.**
+  `This API key is not authorized to send emails from <domain>` — der Key darf nur von
+  Domains senden, die im selben Resend-Konto verifiziert sind. Im Projekt stand im CMS-Formular
+  (`emails[].emailFrom`) fest `noreply@kundendomain.com`; die Kundendomain war nie verifiziert.
+  Ergebnis: **jede Formularmail seit dem Launch schlug fehl** (10 Einsendungen in vier Wochen),
+  die Einsendungen lagen sauber in der Collection, der Besucher sah „danke". Aufgefallen ist es
+  nur, weil jemand in „Mail-Fehler" nachgesehen hat.
+- **Der Absender im Formular schlägt `EMAIL_FROM_ADDRESS`.** Der Form Builder nimmt `emailFrom`
+  aus dem CMS-Eintrag, die Env-Variable ist nur der Fallback. Wer die Env korrigiert und das
+  Formular nicht, ändert nichts. Beides prüfen.
+- **Regel: Solange unser Resend-Key (Agentur-Account) im Projekt hinterlegt ist, kommt jede Mail
+  von einer `@northlight.at`-Adresse** (verifizierte Domain im selben Resend-Konto) — in
+  `EMAIL_FROM_ADDRESS` *und* in `emailFrom` jedes Formulars. Eine Kundendomain als Absender ist
+  erst erlaubt, wenn sie im Resend-Konto des Keys verifiziert ist (SPF/DKIM), sonst 403.
+  Der Kundenname gehört in `EMAIL_FROM_NAME`, die Kundenadresse in `replyTo`/den Empfänger.
+- **Resend-Keys vom Typ „Sending access" können `GET /domains` nicht lesen** (`401
+  restricted_api_key`). Ob eine Domain verifiziert ist, lässt sich also nicht mit dem
+  Projekt-Key prüfen — nur durch einen echten Versand (siehe Prüfung unten).
+- **Tippfehler in der Env bleiben unbemerkt**, wenn sie vom Formular überstimmt werden
+  (`slowlivinghome@` statt `slowlivinghomes@`). Erst der Versandtest mit dem *Formular* deckt es auf.
+- **Nachversand ausgefallener Mails:** `mail-failures` hat keinen Mailinhalt, nur Empfänger und
+  Betreff. Zum erneuten Senden die Einsendung (`form-submissions`) über Zeitstempel dem Fehler
+  zuordnen, Betreff/Tabelle aus Formular und `submissionData` neu bauen, per `payload.sendEmail`
+  senden und den Fehler auf „Erledigt" setzen. Wurde die Einsendung inzwischen gelöscht, ist
+  die Mail nicht rekonstruierbar — Einsendungen nie löschen, solange ein offener Mail-Fehler
+  dazu existiert.
+
+### Prüfung: der Absender gehört zum Abnahmetest
+
+Vor Go-Live und nach jeder Änderung an Key, Env oder Formular:
+
+```bash
+# 1. Absender prüfen: jedes Formular, jede Mail-Zeile
+#    (pnpm check:forms meldet Absender, die nicht auf @northlight.at enden, solange RESEND_API_KEY gesetzt ist)
+pnpm check:forms
+# 2. Echter Versand über den Weg, den Besucher nehmen — eine Testmail pro Formular an northlight.at
+pnpm check:forms --send
+# 3. Danach „Mail-Fehler" im Admin: muss leer sein
+```
+
+`checkForm` sollte bei gesetztem `RESEND_API_KEY` und fehlendem `SMTP_HOST` einen **Fehler**
+liefern, wenn `emailFrom` eines Formulars nicht auf `@northlight.at` endet (und der Fallback
+`EMAIL_FROM_ADDRESS` ebenfalls nicht). Mit Kunden-SMTP (`SMTP_HOST`) entfällt die Regel — dort
+gilt die Domain des Kundenpostfachs. `--send` darf nur als bestanden gelten, wenn
+`mail-failures` danach keinen neuen Eintrag hat; ein erfolgreicher Skriptdurchlauf allein
+beweist nichts, weil der Form Builder Versandfehler selbst abfängt.
+
 ## Checkliste
 
 - [ ] `test:smtp`-Script vorhanden, Verify und Versand getrennt aufrufbar.
@@ -311,3 +360,6 @@ weiter auslösen. Direkt danach ein zweites Mal absenden → **keine** zweite Ma
 - [ ] Nach jedem Providerwechsel: Verify, Testversand und Alarm erneut durchlaufen — und
       geprüft, dass kein Gate auf `SMTP_HOST` den neuen Weg aussperrt (siehe
       [form-submissions-email](../form-submissions-email/description.md#falle-nie-auf-smtp_host-gaten)).
+- [ ] Solange der Agentur-Resend-Key im Projekt steckt: `EMAIL_FROM_ADDRESS` **und** `emailFrom`
+      jedes Formulars sind `@northlight.at`-Adressen; `pnpm check:forms --send` lief durch und
+      „Mail-Fehler" ist leer (Befund slow-living, Dezember 2026).
