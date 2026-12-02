@@ -214,6 +214,9 @@ Vollständige Anleitung inklusive Laufzeit-Alarm in
 - [ ] Zusätzlich `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` (Agentur-Bot) gesetzt und
       `pnpm test:email-alert --send` ausgelöst — die Telegram-Nachricht ist angekommen. Läuft
       unabhängig von Resend und fängt auch den Fall ab, dass Resend den Absender ablehnt.
+- [ ] Fehler-Alarm aus [error-alerts](../error-alerts/description.md) vollständig: Mailversand, ALTCHA,
+      Formulare, Newsletter und `onRequestError` melden über Telegram/Resend; `pnpm test:email-alert --send`
+      lieferte je Quelle eine Nachricht.
 - [ ] Kein Gate im Code, das auf `SMTP_HOST` prüft — sonst bleibt Resend als Fallback beim
       Providerwechsel unerreichbar (siehe
       [form-submissions-email](../form-submissions-email/description.md#falle-nie-auf-smtp_host-gaten)).

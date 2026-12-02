@@ -234,6 +234,9 @@ in jeder Route:
 Kein `await` zu vergessen: In einer Serverless-Umgebung endet die Funktion sonst, bevor der
 Request draußen ist.
 
+> Der Alarm gilt nicht nur für Mail: **[error-alerts](../error-alerts/description.md)** verallgemeinert
+> ihn auf ALTCHA, Formulare, Newsletter und unbehandelte Serverfehler (eine Funktion `reportFailure`).
+
 ### Zweiter Kanal: Telegram-Bot (unabhängig von Resend)
 
 Die Alarmmail über Resend hat eine Schwachstelle: Fällt Resend selbst aus oder lehnt es ab (der
