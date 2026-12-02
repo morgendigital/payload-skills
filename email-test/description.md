@@ -338,7 +338,9 @@ pnpm check:forms --send
 
 `checkForm` sollte bei gesetztem `RESEND_API_KEY` und fehlendem `SMTP_HOST` einen **Fehler**
 liefern, wenn `emailFrom` eines Formulars nicht auf `@northlight.at` endet (und der Fallback
-`EMAIL_FROM_ADDRESS` ebenfalls nicht). Mit Kunden-SMTP (`SMTP_HOST`) entfällt die Regel — dort
+`EMAIL_FROM_ADDRESS` ebenfalls nicht). Kundendomains, die im Resend-Konto verifiziert sind, trägt man kommagetrennt in
+`EMAIL_VERIFIED_DOMAINS` ein (Referenz: `src/forms/checkForm.ts` in slow-living).
+Mit Kunden-SMTP (`SMTP_HOST`) entfällt die Regel — dort
 gilt die Domain des Kundenpostfachs. `--send` darf nur als bestanden gelten, wenn
 `mail-failures` danach keinen neuen Eintrag hat; ein erfolgreicher Skriptdurchlauf allein
 beweist nichts, weil der Form Builder Versandfehler selbst abfängt.
