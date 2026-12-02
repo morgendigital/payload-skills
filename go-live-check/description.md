@@ -211,6 +211,9 @@ Vollständige Anleitung inklusive Laufzeit-Alarm in
       `emailFrom` jedes Formulars `@northlight.at`-Adressen (sonst 403, alle Mails fallen aus).
 - [ ] `ALERT_RESEND_API_KEY` / `ALERT_RESEND_FROM_EMAIL` in Dokploy gesetzt (eigener
       Agentur-Account, **nicht** der Kunden-Key) und der Alarm einmal provoziert.
+- [ ] Zusätzlich `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` (Agentur-Bot) gesetzt und
+      `pnpm test:email-alert --send` ausgelöst — die Telegram-Nachricht ist angekommen. Läuft
+      unabhängig von Resend und fängt auch den Fall ab, dass Resend den Absender ablehnt.
 - [ ] Kein Gate im Code, das auf `SMTP_HOST` prüft — sonst bleibt Resend als Fallback beim
       Providerwechsel unerreichbar (siehe
       [form-submissions-email](../form-submissions-email/description.md#falle-nie-auf-smtp_host-gaten)).

@@ -154,7 +154,7 @@ braucht danach OAuth (XOAUTH2) oder einen anderen Versandweg — beim Kickoff an
 
 ---
 
-## Todo 3: Laufzeit-Alarm über Resend — der eigentliche Punkt
+## Todo 3: Laufzeit-Alarm über Resend und Telegram — der eigentliche Punkt
 
 **Datei:** `src/lib/email/failureAlert.ts`
 
@@ -234,10 +234,57 @@ in jeder Route:
 Kein `await` zu vergessen: In einer Serverless-Umgebung endet die Funktion sonst, bevor der
 Request draußen ist.
 
+### Zweiter Kanal: Telegram-Bot (unabhängig von Resend)
+
+Die Alarmmail über Resend hat eine Schwachstelle: Fällt Resend selbst aus oder lehnt es ab (der
+slow-living-Befund: `403`, Absenderdomain nicht verifiziert), kommt auch der Alarm nicht an. Und ohne
+`ALERT_RESEND_*` wird er still übersprungen — in slow-living fehlten die Variablen in `prod`, die
+10 Fehler blieben deshalb vier Wochen unbemerkt. Darum geht der Alarm **zusätzlich über einen
+Telegram-Bot** der Agentur (ein Bot für alle Projekte, ein Chat bzw. eine Gruppe der Agentur,
+nie ein Kunden-Chat). Ein konfigurierter Kanal genügt; beide laufen parallel, die Drosselung gilt
+gemeinsam.
+
+```ts
+const telegramToken = process.env.TELEGRAM_BOT_TOKEN
+const telegramChat = process.env.TELEGRAM_CHAT_ID
+
+const sendTelegram = async (text: string): Promise<boolean> => {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${telegramToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // Reiner Text, kein parse_mode: Fehlermeldungen enthalten Zeichen, die Markdown/HTML verschlucken
+      body: JSON.stringify({ chat_id: telegramChat, text, disable_web_page_preview: true }),
+    })
+    if (!response.ok) console.error(`[Mail-Alarm] Telegram antwortete ${response.status}`)
+    return response.ok
+  } catch {
+    // Der Fehler enthält die URL und damit den Bot-Token — nie den Error loggen
+    console.error('[Mail-Alarm] Telegram nicht erreichbar')
+    return false
+  }
+}
+
+// parallel zur Resend-Mail; bei „kein Kanal hat geklappt" die Drossel-Sperre wieder lösen
+const results = await Promise.all([mailAlert ? sendMail() : false, telegramAlert ? sendTelegram(text) : false])
+if (!results.some(Boolean)) lastAlertByCause.delete(key)
+```
+
+Die Telegram-Nachricht ist kurz: Website, Mail-Betreff, Empfänger, Fehler und der Link auf
+„Mail-Fehler" im Admin. Eingerichtet wird einmal pro Agentur:
+
+1. Bei `@BotFather` `/newbot`, Token notieren.
+2. Dem Bot (privat: `/start`; Gruppe: Bot einladen und eine Nachricht schreiben) einmal schreiben,
+   dann die Chat-ID auslesen: `curl https://api.telegram.org/bot<TOKEN>/getUpdates` → `chat.id`
+   (Gruppen haben eine negative ID).
+3. `TELEGRAM_BOT_TOKEN` und `TELEGRAM_CHAT_ID` in Infisical `prod` jedes Projekts setzen, nie in
+   `.env.example` mit Wert. Der Token ist ein Secret.
+
 ### Voraussetzungen
 
 | Variable | Zweck |
 | -------- | ----- |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | **Agentur-Bot.** Zweiter, von Resend unabhängiger Alarmkanal. Fehlen beide *und* `ALERT_RESEND_*`, wird der Alarm übersprungen — das ist ein Go-Live-Blocker, kein Normalzustand. |
 | `ALERT_RESEND_API_KEY` | **Agentur-Account.** Fehlt er, wird der Alarm still übersprungen und nur geloggt — das gehört auf die Go-Live-Checkliste. |
 | `ALERT_RESEND_FROM_EMAIL` | Absender auf einer **im Agentur-Account verifizierten** Domain. Eine unverifizierte Domain lässt den Alarm still scheitern. |
 
@@ -263,7 +310,8 @@ nicht funktioniert, wenn er gebraucht wird.
 echte Formular auf der Live-Seite einmal absenden, mit Anhang.
 
 **Alarm:** Erst die Vorschau (`pnpm test:email-alert` rendert das Template, ohne zu senden),
-dann der echte Pfad — `pnpm test:email-alert --send` oder `SMTP_PASS` temporär verfälschen und
+dann der echte Pfad — `pnpm test:email-alert --send` (zeigt die konfigurierten Kanäle und löst Mail
+**und** Telegram aus; Telegram-Nachricht muss ankommen) oder `SMTP_PASS` temporär verfälschen und
 das Formular absenden. Die Alarmmail muss bei `office@northlight.at` liegen.
 
 Die Drosselung gehört mitgetestet, und zwar **im selben Prozess**: Der Zähler ist prozesslokal,
@@ -377,6 +425,9 @@ beweist nichts, weil der Form Builder Versandfehler selbst abfängt.
 - [ ] `RESEND_API_KEY` und `RESEND_FROM_EMAIL` in Dokploy gesetzt, Absenderdomain in Resend
       verifiziert.
 - [ ] Alarm provoziert, Mail kam an; zweiter Aufruf im selben Prozess lieferte `throttled`.
+- [ ] Telegram-Kanal gesetzt (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in Infisical `prod`) und mit
+      `pnpm test:email-alert --send` geprüft; mindestens ein Alarmkanal ist in `prod` konfiguriert
+      (ohne Kanal fällt ein Versandfehler wochenlang nicht auf — Befund slow-living, Dezember 2026).
 - [ ] Nach jedem Providerwechsel: Verify, Testversand und Alarm erneut durchlaufen — und
       geprüft, dass kein Gate auf `SMTP_HOST` den neuen Weg aussperrt (siehe
       [form-submissions-email](../form-submissions-email/description.md#falle-nie-auf-smtp_host-gaten)).

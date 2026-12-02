@@ -109,6 +109,13 @@ const KATALOG = [
     wenn: () => hat('@payloadcms/email-resend') || hat('@payloadcms/email-nodemailer'),
     hinweis: 'Agentur-Account fuer den Laufzeit-Alarm (email-test), nie der Kunden-Key',
   })),
+  // Zweiter Alarmkanal, unabhaengig von Resend (email-test Todo 3): Agentur-Bot, in allen Projekten derselbe
+  ...['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'].map((key) => ({
+    key,
+    quelle: 'fest',
+    wenn: () => hat('@payloadcms/email-resend') || hat('@payloadcms/email-nodemailer'),
+    hinweis: 'Agentur-Telegram-Bot fuer den Laufzeit-Alarm (email-test), nie ein Kunden-Chat',
+  })),
 
   // --- Formulare ---
   {
