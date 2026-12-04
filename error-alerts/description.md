@@ -17,6 +17,7 @@ Regeln:
    wenn Resend ausfällt) **und** Mail über den Agentur-Resend-Account (`ALERT_RESEND_*`, nie der
    Kunden-Key). Ein konfigurierter Kanal genügt. **Ohne Kanal ist das ein Go-Live-Blocker**, kein
    Normalzustand.
+   Empfänger der Warnmail ist `janik.halder@northlight.at`, nicht `office@` (Vorgabe 04.12.2026).
 3. **Gedrosselt je Quelle + Ursache** (6 h), beide Kanäle gemeinsam. Scheitern beide Kanäle, wird die
    Sperre wieder gelöst, sonst schweigt die Drossel, ohne dass je etwas rausging.
 4. **Technische Defekte melden, keine Abwehr.** Alarm bei: fehlendem Key, Exception, Antwort ≠ 2xx
@@ -43,7 +44,7 @@ export type AlertSource = keyof typeof alertSources
 const THROTTLE_WINDOW_MS = 6 * 60 * 60 * 1000
 const lastAlertByCause = new Map<string, number>() // prozesslokal, auf ~500 Einträge begrenzt
 
-export async function reportFailure({ source, message, rows = [], alertTo = 'office@northlight.at' }) {
+export async function reportFailure({ source, message, rows = [], alertTo = 'janik.halder@northlight.at' }) {
   const mailAlert = Boolean(process.env.ALERT_RESEND_API_KEY && process.env.ALERT_RESEND_FROM_EMAIL)
   const telegramAlert = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
   if (!mailAlert && !telegramAlert) { console.error('[Alarm] kein Kanal konfiguriert'); return 'skipped' }
