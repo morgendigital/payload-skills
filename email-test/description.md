@@ -16,7 +16,7 @@ Zwei Regeln:
    Anhang, an eine `@northlight.at`-Adresse.
 2. **Ein Versandfehler alarmiert die Agentur über einen zweiten Anbieter.** Wenn der
    Kunden-SMTP ausfällt, kann die Warnung nicht über denselben Kanal laufen. Deshalb geht sie
-   über **Resend** an **office@northlight.at**, unabhängig davon, welcher Provider im Projekt
+   über **Resend** an **janik.halder@northlight.at**, unabhängig davon, welcher Provider im Projekt
    konfiguriert ist.
 
 Reihenfolge: **Todo 1** Testskript → **Todo 2** Port/TLS richtig setzen → **Todo 3**
@@ -173,7 +173,7 @@ Kein zweiter Mailstack für den Alarm, und die Mail ist im Postfach lesbar statt
 Log-Zeile im Body.
 
 ```tsx
-const ALERT_RECIPIENT = 'office@northlight.at'
+const ALERT_RECIPIENT = 'janik.halder@northlight.at'
 const THROTTLE_WINDOW_MS = 6 * 60 * 60 * 1000
 const lastAlertByCause = new Map<string, number>()
 
@@ -315,7 +315,7 @@ echte Formular auf der Live-Seite einmal absenden, mit Anhang.
 **Alarm:** Erst die Vorschau (`pnpm test:email-alert` rendert das Template, ohne zu senden),
 dann der echte Pfad — `pnpm test:email-alert --send` (zeigt die konfigurierten Kanäle und löst Mail
 **und** Telegram aus; Telegram-Nachricht muss ankommen) oder `SMTP_PASS` temporär verfälschen und
-das Formular absenden. Die Alarmmail muss bei `office@northlight.at` liegen.
+das Formular absenden. Die Alarmmail muss bei `janik.halder@northlight.at` liegen.
 
 Die Drosselung gehört mitgetestet, und zwar **im selben Prozess**: Der Zähler ist prozesslokal,
 zwei Skriptaufrufe sind zwei Prozesse und erzeugen zwei Mails, ohne etwas zu beweisen. Deshalb

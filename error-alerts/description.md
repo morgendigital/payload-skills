@@ -17,6 +17,7 @@ Regeln:
    wenn Resend ausfällt) **und** Mail über den Agentur-Resend-Account (`ALERT_RESEND_*`, nie der
    Kunden-Key). Ein konfigurierter Kanal genügt. **Ohne Kanal ist das ein Go-Live-Blocker**, kein
    Normalzustand.
+   Empfänger der Warnmail ist `janik.halder@northlight.at`, nicht `office@` (Vorgabe 04.12.2026).
 3. **Gedrosselt je Quelle + Ursache** (6 h), beide Kanäle gemeinsam. Scheitern beide Kanäle, wird die
    Sperre wieder gelöst, sonst schweigt die Drossel, ohne dass je etwas rausging.
 4. **Technische Defekte melden, keine Abwehr.** Alarm bei: fehlendem Key, Exception, Antwort ≠ 2xx
@@ -43,7 +44,7 @@ export type AlertSource = keyof typeof alertSources
 const THROTTLE_WINDOW_MS = 6 * 60 * 60 * 1000
 const lastAlertByCause = new Map<string, number>() // prozesslokal, auf ~500 Einträge begrenzt
 
-export async function reportFailure({ source, message, rows = [], alertTo = 'office@northlight.at' }) {
+export async function reportFailure({ source, message, rows = [], alertTo = 'janik.halder@northlight.at' }) {
   const mailAlert = Boolean(process.env.ALERT_RESEND_API_KEY && process.env.ALERT_RESEND_FROM_EMAIL)
   const telegramAlert = Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
   if (!mailAlert && !telegramAlert) { console.error('[Alarm] kein Kanal konfiguriert'); return 'skipped' }
@@ -94,6 +95,8 @@ export const onRequestError: Instrumentation.onRequestError = async (error, requ
 
   const digest = typeof error === 'object' && error !== null && 'digest' in error ? String(error.digest) : undefined
   if (digest?.startsWith('NEXT_')) return // notFound/redirect sind keine Defekte
+  // Unbekannte Action-ID: Scanner oder ein Tab von vor dem letzten Deploy — kein Defekt
+  if (error instanceof Error && error.message.startsWith('Failed to find Server Action')) return
 
   const { alertSafely, errorText } = await import('@/alerts/reportFailure')
   await alertSafely({
@@ -111,6 +114,11 @@ Existiert im Projekt schon eine `instrumentation.ts` (z. B. der Jobs-Runner aus
 [jobs-queue](../jobs-queue/description.md)), wird `onRequestError` dort **ergänzt**, nicht überschrieben.
 Next liefert `error` nicht immer als Original (React verpackt Fehler beim Rendern) — die `digest`
 identifiziert ihn im Log.
+
+`Failed to find Server Action` alarmiert nicht (Befund 03.12.2026): Bots schicken POSTs mit erfundener
+Action-ID auf Zufallspfade (z. B. `POST /RSC/<zufall>.txt`), und ein Tab von vor dem letzten Deploy
+wirft dieselbe Meldung. Serverseitig ist beides nicht zu beheben; ohne Filter meldet sich jede Website
+einzeln, weil die Drossel pro App gilt.
 
 ## Todo 3: Variablen
 
@@ -141,7 +149,7 @@ eine Telegram-Nachricht liefern. Danach **einen echten Fehler provozieren**, min
 - [ ] `src/alerts/reportFailure.ts` mit beiden Kanälen, Drossel und `alertSafely`.
 - [ ] `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` und/oder `ALERT_RESEND_*` in Infisical `prod` **und** in Dokploy gesetzt; mindestens ein Kanal.
 - [ ] Mailversand, ALTCHA, Formular- und Newsletter-Actions rufen `alertSafely` im `catch`; Abwehr (Honeypot, ungültige Lösung, Rate-Limit) alarmiert **nicht**.
-- [ ] `instrumentation.ts` mit `onRequestError` (Produktion, Node, ohne `NEXT_*`-Digests, Pfad ohne Query).
+- [ ] `instrumentation.ts` mit `onRequestError` (Produktion, Node, ohne `NEXT_*`-Digests und ohne `Failed to find Server Action`, Pfad ohne Query).
 - [ ] Keine Secrets oder Formularwerte in der Nachricht; Telegram-Fehler loggen nie URL oder Error-Objekt.
 - [ ] `pnpm test:email-alert --send` durchgespielt: jede Quelle kommt an, der zweite Aufruf ist `throttled`.
 - [ ] Mindestens ein echter Fehler provoziert und in Telegram angekommen.
